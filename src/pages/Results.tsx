@@ -127,6 +127,59 @@ const Results = () => {
           </motion.div>
         )}
 
+        {/* How this was scored */}
+{interviewScores?.breakdown && (
+  <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.15 }} className="mt-8 rounded-xl border border-border bg-card p-6">
+    <div className="flex items-center justify-between mb-4">
+      <h3 className="text-sm font-semibold text-foreground">How this was scored</h3>
+      {interviewScores.verdict && (
+        <span className="rounded-full bg-primary/10 px-3 py-1 text-xs font-semibold text-primary">{interviewScores.verdict}</span>
+      )}
+    </div>
+
+    {interviewScores.breakdown.weights && (
+      <p className="text-xs text-muted-foreground mb-4">
+        Overall = {Object.entries(interviewScores.breakdown.weights).map(([k, v]) => `${k.replace(/_/g, " ")} ${Math.round((v as number) * 100)}%`).join(" · ")}
+      </p>
+    )}
+
+    {interviewScores.breakdown.delivery && (
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-5 text-center">
+        {[
+          ["Avg words / answer", interviewScores.breakdown.delivery.avg_words_per_answer],
+          ["Filler words / 100", interviewScores.breakdown.delivery.filler_words_per_100],
+          ["Hedging / 100 words", interviewScores.breakdown.delivery.hedging_per_100],
+          ["Non-answers", interviewScores.breakdown.delivery.non_answers],
+        ].map(([label, value]) => (
+          <div key={label as string} className="rounded-lg bg-muted/40 p-3">
+            <div className="text-lg font-bold text-foreground">{value as number}</div>
+            <div className="text-xs text-muted-foreground">{label as string}</div>
+          </div>
+        ))}
+      </div>
+    )}
+
+    {Array.isArray(interviewScores.breakdown.answers) && (
+      <div className="space-y-3">
+        {interviewScores.breakdown.answers.map((a: any) => (
+          <div key={a.n} className="rounded-lg border border-border p-3">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground mb-1">
+              <span className="font-semibold text-foreground">Answer {a.n}</span>
+              <span className="capitalize">{a.type}</span>
+              <span>Accuracy {a.accuracy}/5</span>
+              <span>Depth {a.depth}/5</span>
+              <span>Structure {a.structure}/5</span>
+              {a.problem_solving !== null && <span>Problem solving {a.problem_solving}/5</span>}
+              {a.star !== null && <span>STAR {a.star}/5</span>}
+            </div>
+            {a.reason && <p className="text-sm text-foreground">{a.reason}</p>}
+          </div>
+        ))}
+      </div>
+    )}
+  </motion.div>
+)}
+
         {/* Strengths & Improvements */}
         <div className="mt-8 grid gap-6 lg:grid-cols-2">
           {strengths.length > 0 && (
@@ -163,6 +216,16 @@ const Results = () => {
             </motion.div>
           )}
         </div>
+
+        <div className="mt-8 rounded-xl border border-border bg-card p-6 flex flex-col sm:flex-row items-center justify-between gap-4">
+  <div>
+    <h3 className="text-sm font-semibold text-foreground">Ready to improve?</h3>
+    <p className="text-sm text-muted-foreground">Get a 4-week study plan, practice questions and learning resources based on this interview.</p>
+  </div>
+  <Link to={`/roadmap?session=${session.id}`}>
+    <Button className="gradient-primary text-primary-foreground border-0 hover:opacity-90">Build my roadmap</Button>
+  </Link>
+</div>
 
         {/* Chat transcript */}
         {messages.length > 0 && (

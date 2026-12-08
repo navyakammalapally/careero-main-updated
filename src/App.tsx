@@ -14,6 +14,8 @@ import ATSChecker from "./pages/ATSChecker";
 import Results from "./pages/Results";
 import Admin from "./pages/Admin";
 import NotFound from "./pages/NotFound";
+import GitHubAnalyzer from "./pages/GitHubAnalyzer";
+import Roadmap from "./pages/Roadmap";
 
 const queryClient = new QueryClient();
 
@@ -32,7 +34,9 @@ const App = () => (
               <Route path="/ats-checker" element={<ProtectedRoute><ATSChecker /></ProtectedRoute>} />
               <Route path="/results" element={<ProtectedRoute><Results /></ProtectedRoute>} />
               <Route path="/admin" element={<ProtectedRoute adminOnly><Admin /></ProtectedRoute>} />
+              <Route path="/github" element={<ProtectedRoute><GitHubAnalyzer /></ProtectedRoute>} />
               <Route path="*" element={<NotFound />} />
+              <Route path="/roadmap" element={<ProtectedRoute><Roadmap /></ProtectedRoute>} />
             </Routes>
           </AuthProvider>
         </BrowserRouter>

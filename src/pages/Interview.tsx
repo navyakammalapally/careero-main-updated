@@ -1,21 +1,23 @@
 import { useState, useRef, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { Send, Bot, User, Loader2, RotateCcw, Mic, MicOff, Volume2, VolumeX, Building2, AlertTriangle, XCircle, ThumbsUp } from "lucide-react";
+import { Send, Bot, User, Loader2, RotateCcw, Mic, MicOff, Volume2, VolumeX, Building2, AlertTriangle, XCircle, ThumbsUp, Github } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import Navbar from "@/components/Navbar";
 import ResumeUpload from "@/components/ResumeUpload";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
+import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue, SelectGroup, SelectLabel } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
 import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/hooks/use-toast";
-import { streamInterview, checkFit, type ChatMessage, type ResumeAnalysis, type FitResult } from "@/lib/ai";
+import { streamInterview, checkFit, analyzeGitHub, buildGitHubContext, GITHUB_CONTEXT_KEY, type ChatMessage, type ResumeAnalysis, type FitResult,scoreInterview } from "@/lib/ai";
 import { extractScoresFromMessage } from "@/lib/scores";
 import { useSpeechRecognition, useSpeechSynthesis } from "@/hooks/use-speech";
 import { useAuth } from "@/contexts/AuthContext";
 import { supabase } from "@/integrations/supabase/client";
 import { useNavigate } from "react-router-dom";
+
 
 // Default/general role list — shown for "general" or any company without a custom list
 const DEFAULT_ROLES = [
@@ -231,6 +233,11 @@ const Interview = () => {
   const [autoSpeak,       setAutoSpeak]       = useState(true);
   const [fit,             setFit]             = useState<FitResult | null>(null);
   const [checkingFit,     setCheckingFit]     = useState(false);
+  const [githubInput,    setGithubInput]    = useState("");
+  const [githubLoading,  setGithubLoading]  = useState(false);
+  const [githubContext,  setGithubContext]  = useState<string>(() => {
+    try { return sessionStorage.getItem(GITHUB_CONTEXT_KEY) || ""; } catch { return ""; }
+  });
 
   const chatEndRef = useRef<HTMLDivElement>(null);
   const { toast }  = useToast();
@@ -262,10 +269,34 @@ const Interview = () => {
   const getCompanyForAPI = () =>
     selectedCompany === "general" ? undefined : selectedCompany;
 
-  const buildResumeContext = () =>
-    resumeAnalysis
-      ? `Skills: ${resumeAnalysis.skills.join(", ")}. Experience: ${resumeAnalysis.experience_years} years. Strengths: ${resumeAnalysis.strengths.join(", ")}. Education: ${resumeAnalysis.education}.`
-      : undefined;
+  const connectGitHub = async () => {
+  if (!githubInput.trim() || githubLoading) return;
+  setGithubLoading(true);
+  try {
+    const res = await analyzeGitHub(githubInput.trim());
+    const ctx = buildGitHubContext(res);
+    setGithubContext(ctx);
+    try { sessionStorage.setItem(GITHUB_CONTEXT_KEY, ctx); } catch { /* ignore */ }
+    toast({ title: "GitHub connected", description: `The interview will include questions on your ${res.analysis.projects.length} projects.` });
+  } catch (e) {
+    toast({ title: "Couldn't read GitHub profile", description: e instanceof Error ? e.message : "Please try again.", variant: "destructive" });
+  } finally {
+    setGithubLoading(false);
+  }
+};
+
+const removeGitHub = () => {
+  setGithubContext("");
+  setGithubInput("");
+  try { sessionStorage.removeItem(GITHUB_CONTEXT_KEY); } catch { /* ignore */ }
+};
+
+const buildResumeContext = () => {
+  const resume = resumeAnalysis
+    ? `Skills: ${resumeAnalysis.skills.join(", ")}. Experience: ${resumeAnalysis.experience_years} years. Strengths: ${resumeAnalysis.strengths.join(", ")}. Education: ${resumeAnalysis.education}.`
+    : "";
+  return [resume, githubContext].filter(Boolean).join("\n\n") || undefined;
+};
 
   // Richer profile than buildResumeContext — used only for the suitability check
   const buildFitContext = () =>
@@ -311,6 +342,24 @@ const Interview = () => {
       console.error("updateSession:", e);
     }
   };
+
+  const scoringRef = useRef<Promise<void> | null>(null);
+const isFinalMessage = (text: string) => /\[INTERVIEW COMPLETE\]/i.test(text) || extractScoresFromMessage(text) !== null;
+
+const finishWithScores = (id: string, msgs: ChatMessage[]) => {
+  const run = async () => {
+    const last = [...msgs].reverse().find(m => m.role === "assistant");
+    let scores: object | undefined = (last ? extractScoresFromMessage(last.content) : null) ?? undefined; // fallback
+    try {
+      scores = await scoreInterview({ role: selectedRole, company: selectedCompany, job_description: jobDescription, messages: msgs });
+    } catch (e) {
+      console.error("scoreInterview:", e);
+    }
+    await updateSession(id, msgs, "completed", scores);
+  };
+  scoringRef.current = run();
+  return scoringRef.current;
+};
 
   const runStream = (msgs: ChatMessage[], onDoneExtra: (t: string) => void) => {
     let assistantText = "";
@@ -391,23 +440,27 @@ const Interview = () => {
     resetTranscript();
     setIsStreaming(true);
     runStream(updated, text => {
-      if (sessionId) {
-        const final = [...updated, { role: "assistant" as const, content: text }];
-        const scores = extractScoresFromMessage(text);
-        updateSession(sessionId, final, scores ? "completed" : undefined, scores ?? undefined);
-      }
-    });
+  if (sessionId) {
+    const final = [...updated, { role: "assistant" as const, content: text }];
+    if (isFinalMessage(text)) finishWithScores(sessionId, final);
+    else updateSession(sessionId, final);
+  }
+});
   };
 
   const endInterview = async () => {
-    stopSpeaking();
-    if (sessionId) {
+  stopSpeaking();
+  if (sessionId) {
+    if (scoringRef.current) {
+      await scoringRef.current; // scoring already started when the AI finished
+    } else {
       const last = [...messages].reverse().find(m => m.role === "assistant");
-      const scores = last ? extractScoresFromMessage(last.content) : null;
-      await updateSession(sessionId, messages, "completed", scores ?? undefined);
+      if (last && isFinalMessage(last.content)) await finishWithScores(sessionId, messages);
+      else await updateSession(sessionId, messages, "completed");
     }
-    navigate("/results" + (sessionId ? `?session=${sessionId}` : ""));
-  };
+  }
+  navigate("/results" + (sessionId ? `?session=${sessionId}` : ""));
+};
 
   const reset = () => {
     stopSpeaking();
@@ -420,6 +473,8 @@ const Interview = () => {
     setResumeAnalysis(null);
     setSessionId(null);
     setFit(null);
+    removeGitHub();
+    scoringRef.current = null;
   };
 
   return (
@@ -527,6 +582,38 @@ const Interview = () => {
                   </p>
                 )}
               </div>
+
+            
+
+            {/* GitHub projects */}
+<div>
+  <p className="text-sm font-medium text-foreground mb-2">
+    5. GitHub Profile <span className="font-normal text-muted-foreground">(optional)</span>
+  </p>
+  {githubContext ? (
+    <div className="flex items-center justify-between rounded-xl border border-border bg-card p-3">
+      <span className="text-sm text-foreground flex items-center gap-2">
+        <Github className="h-4 w-4 text-primary" /> GitHub connected. Project questions will be included.
+      </span>
+      <Button variant="ghost" size="sm" onClick={removeGitHub}>Remove</Button>
+    </div>
+  ) : (
+    <div className="flex gap-2">
+      <Input
+        value={githubInput}
+        onChange={e => setGithubInput(e.target.value)}
+        placeholder="username or github.com/username"
+        onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); connectGitHub(); } }}
+      />
+      <Button onClick={connectGitHub} disabled={githubLoading || !githubInput.trim()} variant="outline">
+        {githubLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : "Connect"}
+      </Button>
+    </div>
+  )}
+  <p className="text-xs text-muted-foreground mt-1">
+    The interviewer will ask about your real projects (takes ~20 seconds to connect)
+  </p>
+</div>
 
               {/* 5 Voice */}
               {(sttSupported || ttsSupported) && (

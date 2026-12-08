@@ -14,6 +14,7 @@ const Navbar = () => {
     { label: "Dashboard", path: "/dashboard" },
     { label: "Interview", path: "/interview" },
     { label: "ATS Checker", path: "/ats-checker" },
+    { label: "GitHub", path: "/github" },
     { label: "Results", path: "/results" },
     ...(isAdmin ? [{ label: "Admin", path: "/admin" }] : []),
   ];
