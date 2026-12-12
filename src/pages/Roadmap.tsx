@@ -151,7 +151,7 @@ const RoadmapPage = () => {
               We'll find your weak topics from your scores, feedback and answers, then build a 4-week plan with practice questions and learning resources.
             </p>
             {!session.scores && (
-              <p className="text-xs text-amber-600 mb-4">This interview wasn't fully scored, so the roadmap will rely on your answers only. Finish all 5 questions for the best result.</p>
+              <p className="text-xs text-amber-600 mb-4">This interview wasn't fully scored, so the roadmap will rely on your answers only. Complete the full interview time for the best result.</p>
             )}
             <Button onClick={generate} disabled={generating} className="gradient-primary text-primary-foreground border-0 hover:opacity-90 gap-2">
               {generating ? <><Loader2 className="h-4 w-4 animate-spin" /> Building (about 20 seconds)…</> : "Generate my roadmap"}

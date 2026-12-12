@@ -101,6 +101,9 @@ export async function streamInterview({
   resumeContext,
   company,
   jobDescription,
+  plan,
+  elapsedSeconds,
+  timeUp,
   onDelta,
   onDone,
 }: {
@@ -109,6 +112,9 @@ export async function streamInterview({
   resumeContext?: string;
   company?: string;
   jobDescription?: string;
+  plan?: { totalMinutes: number; level: string; packageLpa?: number };
+  elapsedSeconds?: number;
+  timeUp?: boolean;
   onDelta: (text: string) => void;
   onDone: () => void;
 }) {
@@ -120,7 +126,7 @@ export async function streamInterview({
         "Content-Type": "application/json",
         Authorization: `Bearer ${import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY}`,
       },
-      body: JSON.stringify({ messages, role, resumeContext, company, jobDescription }),
+      body: JSON.stringify({ messages, role, resumeContext, company, jobDescription, plan, elapsedSeconds, timeUp }),
     }
   );
 
