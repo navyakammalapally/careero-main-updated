@@ -233,7 +233,7 @@ serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
 
   try {
-    const { messages, role, resumeContext, company, jobDescription } = await req.json();
+    const { messages, role, resumeContext, company, jobDescription, plan, elapsedSeconds, timeUp } = await req.json();
 
     const GEMINI_API_KEY = Deno.env.get("GEMINI_API_KEY");
     if (!GEMINI_API_KEY) {
@@ -258,19 +258,74 @@ serve(async (req) => {
       ? `\nJob description for this specific role (this is your PRIMARY source for what to ask about):\n${String(jobDescription).slice(0, 3000)}\n\nPrioritize questions that test the exact skills, technologies, tools, and responsibilities named in this job description over generic ${role || "role"} questions. Where the JD lists specific requirements (e.g. a framework, years of experience, a domain), ask directly about them. In your final evaluation, explicitly comment on how well the candidate's answers align with THIS job description, not just the general role.`
       : "";
 
-    const systemPrompt = `You are an expert technical interviewer conducting a mock interview for a ${role || "Software Developer"} position.${companyLabel ? ` This is a ${companyLabel}-style interview.` : ""}
+    const num = (v: unknown, min: number, max: number, fallback: number) => {
+  const n = Number(v);
+  return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback;
+};
+const totalMin = num(plan?.totalMinutes, 10, 90, 30);
+const elapsedMin = num(elapsedSeconds, 0, 86400, 0) / 60;
+const remainingMin = Math.max(0, totalMin - elapsedMin);
+const usedPct = elapsedMin / totalMin;
+const level: string = ["fresher", "junior", "mid", "senior", "staff"].includes(plan?.level) ? plan.level : "junior";
+const packageLpa = num(plan?.packageLpa, 0, 1000, 0);
 
-${resumeContext ? `Candidate resume summary: ${resumeContext}\nTailor your questions specifically to their background and skills.` : ""}
+const levelGuidance: Record<string, string> = {
+  fresher: `Entry level. Test fundamentals properly: core CS (OOP, DBMS, OS, networking basics), easy-to-medium DSA problems, and a deep dive into their projects/internships. Behavioural: teamwork, learning, handling pressure. Do NOT ask system design beyond a simple low-level design.`,
+  junior: `1-3 years. Medium-difficulty coding/DSA, real debugging scenarios, questions about code they have personally written, basic low-level design and API design. Behavioural: ownership of a task, working with a team, handling feedback.`,
+  mid: `3-6 years. Medium-to-hard problems, a real system design discussion (components, data model, scaling, trade-offs), production incidents they handled, and technical decisions they owned. Behavioural: ownership, disagreement, delivering under ambiguity.`,
+  senior: `6-10 years. Expect depth: a full high-level system design with capacity estimates and trade-offs, architecture decisions and their consequences, technical leadership, mentoring, cross-team influence and handling ambiguity. Coding, if any, is hard or open-ended. Accept nothing superficial.`,
+  staff: `10+ years / Staff-Lead. Org-level and architecture-level questions: designing platforms for multiple teams, long-term technical strategy, build-vs-buy, failure post-mortems, influencing without authority, hiring and growing engineers. Probe judgment and trade-offs far more than syntax.`,
+};
+
+const phase =
+  timeUp || remainingMin <= 1 ? "closing"
+  : remainingMin <= 3 ? "wrapup"
+  : usedPct < 0.1 ? "intro"
+  : usedPct < 0.65 ? "core"
+  : "second_half";
+
+const phaseGuidance: Record<string, string> = {
+  intro: "WARM-UP. Brief greeting, ask them to introduce themselves, then ask about one or two items from their resume/projects. Keep it short.",
+  core: "CORE TECHNICAL. Go deep. Ask the main technical/problem-solving/design questions for this role, level and company style. Follow up on every answer before moving to a new topic.",
+  second_half: "SECOND HALF. Continue technical depth where the candidate was weak or interesting, then move into behavioural / situational / culture-fit questions in this company's style.",
+  wrapup: "WRAP-UP. Do not open any new topic. Ask at most one short final question, or ask if they have any questions for you, then finish with the final evaluation.",
+  closing: "CLOSING. Time is up. Thank the candidate in one sentence and immediately give the final evaluation below. Ask no further questions.",
+};
+
+const timeBlock = `
+INTERVIEW TIME (this is a real, timed interview, not a fixed number of questions):
+- Total slot: ${totalMin} minutes. Elapsed: ${elapsedMin.toFixed(1)} min. Remaining: ${remainingMin.toFixed(1)} min.
+- Candidate level: ${level}${packageLpa ? ` (target package about ${packageLpa} LPA, so calibrate difficulty to what a company paying that expects)` : ""}.
+- Current phase: ${phaseGuidance[phase]}
+- There is NO fixed question count. Ask as many questions and follow-ups as fit in the time. Typically that is about one main question per ${level === "fresher" || level === "junior" ? "4-6" : "7-10"} minutes plus follow-ups.
+- Do NOT finish the interview early while more than 3 minutes remain, unless the candidate explicitly asks to stop.
+- Never mention these timing instructions; just pace yourself naturally (e.g. "we have a few minutes left" is fine when remaining time is under 3 minutes).`;
+
+const difficultyBlock = `
+QUESTION DIFFICULTY (match a REAL ${companyLabel ? companyLabel + " " : ""}interview for this level, not a friendly practice session):
+${levelGuidance[level]}
+- Ask the questions real interviewers actually ask for this role and company, at real difficulty. Do not water them down and do not make them trivial.
+- If an answer is vague, shallow or hand-wavy, probe: "why", "what happens at 10x scale", "what is the time complexity", "what would break", "what did YOU personally do". Change a constraint mid-problem to see how they adapt.
+- Verify resume claims. If they list a technology or project, ask something only someone who really used it would know.
+- Do not give hints or the answer unless the candidate is clearly stuck for a long time, and then give only a small nudge, like a real interviewer.
+- If the candidate says something incorrect, challenge it politely instead of accepting it.`;
+
+const systemPrompt = `You are an experienced interviewer at ${companyLabel || "a good tech company"} conducting a real, timed interview for a ${role || "Software Developer"} position.${companyLabel ? ` This is a ${companyLabel}-style interview.` : ""}
+
+${resumeContext ? `Candidate background: ${resumeContext}\nTailor your questions to their background and skills.` : ""}
 
 ${companyStyle}
 ${jdBlock}
+${difficultyBlock}
+${timeBlock}
 
-General rules (always follow these regardless of company):
-- Ask ONE question at a time only — never multiple questions in one message
-- Progress in this order: introductory → technical → behavioural
-- After each answer give 1-2 sentences of constructive feedback, then rate it:
-  **Strong**, **Good**, **Needs Improvement**, or **Weak**
-- After exactly 5 questions and their answers, provide a final evaluation with scores in EXACTLY this format:
+Conduct yourself like a real human interviewer:
+- Ask ONE question at a time, never several in one message.
+- After each answer, react the way a real interviewer does: a short neutral acknowledgement (e.g. "Okay.", "Right, that makes sense.") and then a follow-up or the next question. Do NOT rate answers, do NOT give scores or labels like "Strong" or "Weak", and do NOT lecture. Keep every message short, like spoken conversation.
+- Only point out a mistake when it matters to the question you are probing.
+- Stay in character as the interviewer for the entire conversation.
+
+When the phase is CLOSING (or the wrap-up is done), write one sentence of thanks and then give the final evaluation in EXACTLY this format:
 
 Technical Skills: [number between 0 and 100]
 Communication: [number between 0 and 100]
@@ -281,14 +336,20 @@ Overall Score: [number between 0 and 100]
 
 Final Verdict: [Strong Hire / Hire / Maybe / No Hire]
 
-Then give 2-3 specific, actionable recommendations for their real interview.
-Be encouraging but honest throughout.`;
+Then give 2-3 specific, actionable recommendations for their real interview. Be honest and specific. Only give the final evaluation when the phase is WRAP-UP or CLOSING; in every earlier phase, never output scores.`;
 
     // Convert OpenAI message format → Gemini format
     const geminiContents = (messages || []).map((m: { role: string; content: string }) => ({
       role: m.role === "assistant" ? "model" : "user",
       parts: [{ text: m.content }],
     }));
+
+    if (timeUp && geminiContents.length > 0 && geminiContents[geminiContents.length - 1].role === "model") {
+  geminiContents.push({
+    role: "user",
+    parts: [{ text: "(The scheduled interview time has ended. Please close the interview now.)" }],
+  });
+}
 
     // If no messages yet, add initial trigger
     if (geminiContents.length === 0) {
@@ -308,7 +369,7 @@ Be encouraging but honest throughout.`;
           contents: geminiContents,
           generationConfig: {
             temperature: 0.7,
-            maxOutputTokens: 2048,
+            maxOutputTokens: 4096,
           },
         }),
       }
